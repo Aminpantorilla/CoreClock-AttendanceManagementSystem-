@@ -100,8 +100,8 @@ namespace Coreclock
     // ── SUPABASE HELPER (Singleton) ──────────────────────────────────────────
     public class SupabaseHelper
     {
-        private const string SUPABASE_URL = "https://xewxdodeextonxnbpnac.supabase.co";
-        private const string SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhld3hkb2RlZXh0b254bmJwbmFjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzgwMzcwNjIsImV4cCI6MjA5MzYxMzA2Mn0.vek_ziV5lcRWoRh2Hgyw3FHZRiQ33379GmunyiTl3pY";
+        private const string SUPABASE_URL = "https://uebrctqngzdsegxpwlbh.supabase.co";
+        private const string SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVlYnJjdHFuZ3pkc2VneHB3bGJoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk0OTIxNDEsImV4cCI6MjA5NTA2ODE0MX0.NoE4aXZxIRQSYcE3SVGSdg7e0APBe60o6RclgzEXmg8";
 
         // ── Singleton ──
         private static SupabaseHelper? _instance;
@@ -151,17 +151,32 @@ namespace Coreclock
                     $"{SUPABASE_URL}/auth/v1/signup", content);
 
                 var responseBody = await response.Content.ReadAsStringAsync();
+                System.Diagnostics.Debug.WriteLine($"🔍 SignUp Response: {responseBody}");
 
                 if (!response.IsSuccessStatusCode)
                 {
                     var err = JsonSerializer.Deserialize<JsonElement>(responseBody);
-                    string msg = err.TryGetProperty("msg", out var m) ? m.GetString()! :
-                                 err.TryGetProperty("message", out var m2) ? m2.GetString()! :
-                                 "Unknown error";
+                    string msg = err.TryGetProperty("error_description", out var v1) ? v1.GetString()! :
+                                 err.TryGetProperty("error", out var v2) ? v2.GetString()! :
+                                 err.TryGetProperty("message", out var v3) ? v3.GetString()! :
+                                 err.TryGetProperty("msg", out var v4) ? v4.GetString()! :
+                                 err.TryGetProperty("code", out var v5) ? v5.GetString()! :
+                                 responseBody;
                     return (false, msg);
                 }
 
-                // Success — user must verify email before they can log in
+                // Success — try to auto-detect admin by email
+                if (email.Contains("admin", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var signupResult = JsonSerializer.Deserialize<AuthResponse>(responseBody);
+                        if (signupResult?.User?.Id != null && signupResult.AccessToken != null)
+                            await SetAdminRoleAsync(signupResult.User.Id, signupResult.AccessToken);
+                    }
+                    catch { }
+                }
+
                 return (true, null);
             }
             catch (Exception ex)
@@ -170,7 +185,7 @@ namespace Coreclock
             }
         }
 
-        // ── LOGIN ────────────────────────────────────────────────────────────
+        // ── SIGN IN ────────────────────────────────────────────────────────────
         /// <summary>
         /// Signs in with email + password.
         /// Returns (success, role, error).
@@ -207,9 +222,34 @@ namespace Coreclock
 
                 var profile = await FetchProfileAsync(auth.User.Id, auth.AccessToken);
                 if (profile == null)
-                    return (false, null, "Could not load your profile. Please contact support.");
+                    profile = await FetchProfileByEmailAsync(email, auth.AccessToken);
+                if (profile == null)
+                {
+                    var (created, createErr) = await CreateProfileAsync(email, auth.User.Id, auth.AccessToken);
+                    if (!created)
+                        return (false, null, $"Profile auto-creation failed: {createErr}");
+                    profile = await FetchProfileAsync(auth.User.Id, auth.AccessToken);
+                    if (profile == null)
+                        profile = await FetchProfileByEmailAsync(email, auth.AccessToken);
+                    if (profile == null)
+                        return (false, null, "Profile exists but cannot be loaded due to permissions.");
+                }
 
                 CurrentUserProfile = profile;
+
+                // Auto-detect admin by email (catches existing users)
+                if (email.Contains("admin", StringComparison.OrdinalIgnoreCase) &&
+                    profile.Role != "admin")
+                {
+                    await SetAdminRoleAsync(profile.Id, auth.AccessToken);
+                    var refreshed = await FetchProfileAsync(auth.User.Id, auth.AccessToken);
+                    if (refreshed != null)
+                    {
+                        CurrentUserProfile = refreshed;
+                        profile = refreshed;
+                    }
+                }
+
                 return (true, profile.Role, null);
             }
             catch (Exception ex)
@@ -238,12 +278,117 @@ namespace Coreclock
                 if (!response.IsSuccessStatusCode) return null;
 
                 var profiles = JsonSerializer.Deserialize<List<UserProfile>>(body);
-                return profiles?.Count > 0 ? profiles[0] : null;
+                if (profiles?.Count > 0) return profiles[0];
+
+                System.Diagnostics.Debug.WriteLine("⚠️ Profile not found by id, trying by email...");
+                return null;
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"❌ FetchProfileAsync Error: {ex.Message}");
                 return null;
+            }
+        }
+
+        // ── FETCH PROFILE BY EMAIL (fallback) ───────────────────────────────
+        private async Task<UserProfile?> FetchProfileByEmailAsync(string email, string accessToken)
+        {
+            try
+            {
+                var request = new HttpRequestMessage(
+                    HttpMethod.Get,
+                    $"{SUPABASE_URL}/rest/v1/users?email=eq.{Uri.EscapeDataString(email)}&select=*");
+
+                request.Headers.Add("Authorization", $"Bearer {accessToken}");
+                request.Headers.Add("apikey", SUPABASE_ANON_KEY);
+
+                var response = await _http.SendAsync(request);
+                var body     = await response.Content.ReadAsStringAsync();
+
+                System.Diagnostics.Debug.WriteLine($"🔍 FetchProfileByEmail Response: {body}");
+
+                if (!response.IsSuccessStatusCode) return null;
+
+                var profiles = JsonSerializer.Deserialize<List<UserProfile>>(body);
+                return profiles?.Count > 0 ? profiles[0] : null;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"❌ FetchProfileByEmail Error: {ex.Message}");
+                return null;
+            }
+        }
+
+        // ── CREATE PROFILE (auto-create on login) ──────────────────────────
+        private async Task<(bool success, string error)> CreateProfileAsync(string email, string userId, string accessToken)
+        {
+            try
+            {
+                var payload = new
+                {
+                    id = userId,
+                    email = email,
+                    full_name = "",
+                    contact_number = "",
+                    employee_id = "",
+                    position = "Agent",
+                    role = "employee",
+                    work_days = "Mon-Fri",
+                    shift_type = "Morning",
+                    shift_time_in = "08:00 AM",
+                    shift_time_out = "05:00 PM"
+                };
+
+                var json = JsonSerializer.Serialize(payload);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var request = new HttpRequestMessage(HttpMethod.Post,
+                    $"{SUPABASE_URL}/rest/v1/users");
+                request.Headers.Add("Authorization", $"Bearer {accessToken}");
+                request.Headers.Add("apikey", SUPABASE_ANON_KEY);
+                request.Headers.Add("Prefer", "return=minimal");
+                request.Content = content;
+
+                var response = await _http.SendAsync(request);
+                var body = await response.Content.ReadAsStringAsync();
+                System.Diagnostics.Debug.WriteLine($"🔍 CreateProfile Response: {(int)response.StatusCode} {body}");
+
+                if ((int)response.StatusCode == 409)
+                    return (true, "");
+                if (!response.IsSuccessStatusCode)
+                    return (false, $"HTTP {(int)response.StatusCode}: {body}");
+
+                return (true, "");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"❌ CreateProfile Error: {ex.Message}");
+                return (false, ex.Message);
+            }
+        }
+
+        // ── SET ADMIN ROLE (auto-detect by email) ──────────────────────────
+        private async Task SetAdminRoleAsync(string userId, string accessToken)
+        {
+            try
+            {
+                var payload = new { role = "admin" };
+                var json = JsonSerializer.Serialize(payload);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var request = new HttpRequestMessage(HttpMethod.Patch,
+                    $"{SUPABASE_URL}/rest/v1/users?id=eq.{userId}");
+                request.Headers.Add("Authorization", $"Bearer {accessToken}");
+                request.Headers.Add("apikey", SUPABASE_ANON_KEY);
+                request.Headers.Add("Prefer", "return=minimal");
+                request.Content = content;
+
+                var response = await _http.SendAsync(request);
+                System.Diagnostics.Debug.WriteLine($"🔍 SetAdminRole Response: {(int)response.StatusCode}");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"❌ SetAdminRole Error: {ex.Message}");
             }
         }
 
@@ -284,14 +429,6 @@ namespace Coreclock
             }
         }
 
-        // ── ERROR HELPER ─────────────────────────────────────────────────────
-        public bool IsInvalidCredentialsError(string? error)
-        {
-            if (error == null) return false;
-            return error.Contains("Invalid login", StringComparison.OrdinalIgnoreCase) ||
-                   error.Contains("invalid credentials", StringComparison.OrdinalIgnoreCase) ||
-                   error.Contains("Email not confirmed", StringComparison.OrdinalIgnoreCase);
-        }
         // ── FETCH ALL EMPLOYEES ──────────────────────────────────────────────
         /// <summary>
         /// Fetches all users from the public.users table.

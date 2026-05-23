@@ -114,16 +114,8 @@ namespace Coreclock
             }
             else
             {
-                if (SupabaseHelper.Instance.IsInvalidCredentialsError(error))
-                {
-                    MessageBox.Show("Invalid email or password.", "Login Failed",
-                        MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                else
-                {
-                    MessageBox.Show($"Login failed: {error}", "Error",
-                        MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
+                MessageBox.Show($"Login failed: {error}", "Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 

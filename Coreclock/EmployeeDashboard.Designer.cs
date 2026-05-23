@@ -222,7 +222,7 @@ namespace Coreclock
             // 
             ShiftOutBtn.AutoSize = true;
             ShiftOutBtn.ForeColor = Color.Red;
-            ShiftOutBtn.Location = new Point(411, 51);
+            ShiftOutBtn.Location = new Point(385, 55);
             ShiftOutBtn.Name = "ShiftOutBtn";
             ShiftOutBtn.Size = new Size(109, 15);
             ShiftOutBtn.TabIndex = 10;
@@ -232,7 +232,7 @@ namespace Coreclock
             // 
             ShiftInBtn.AutoSize = true;
             ShiftInBtn.ForeColor = Color.GreenYellow;
-            ShiftInBtn.Location = new Point(411, 36);
+            ShiftInBtn.Location = new Point(385, 40);
             ShiftInBtn.Name = "ShiftInBtn";
             ShiftInBtn.Size = new Size(102, 15);
             ShiftInBtn.TabIndex = 9;
@@ -242,7 +242,7 @@ namespace Coreclock
             // 
             ShiftScheduleLbl.AutoSize = true;
             ShiftScheduleLbl.ForeColor = Color.Gray;
-            ShiftScheduleLbl.Location = new Point(418, 17);
+            ShiftScheduleLbl.Location = new Point(393, 17);
             ShiftScheduleLbl.Name = "ShiftScheduleLbl";
             ShiftScheduleLbl.Size = new Size(94, 15);
             ShiftScheduleLbl.TabIndex = 8;
@@ -252,7 +252,7 @@ namespace Coreclock
             // 
             label2.AutoSize = true;
             label2.ForeColor = Color.Gray;
-            label2.Location = new Point(418, 2);
+            label2.Location = new Point(393, 2);
             label2.Name = "label2";
             label2.Size = new Size(59, 15);
             label2.TabIndex = 7;
